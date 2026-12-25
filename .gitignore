@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# ML artifacts & logs
+runs/
+checkpoints/
+data/
+*.pt
+*.pth
+*.safetensors
+*.bin
+
+# Editor & local tool state
+.DS_Store
+.env
+.env.*
+.claude/settings.local.json
+.opencode/
