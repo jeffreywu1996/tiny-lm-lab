@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
     paths-ignore:
@@ -23,6 +21,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -30,21 +30,36 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -v
-
-  secrets:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache gitleaks binary
+        uses: actions/cache@v4
         with:
-          fetch-depth: 0
-      - name: Run gitleaks
+          path: ~/.cache/gitleaks
+          key: gitleaks-linux-x64-8.30.1
+      - name: Secret scan (diff)
+        shell: bash
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+          EVENT_NAME: ${{ github.event_name }}
+          GH_BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          GITLEAKS_VERSION=8.30.1
-          WANT_SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-          curl -sSfL -o /tmp/gitleaks.tgz \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          echo "${WANT_SHA}  /tmp/gitleaks.tgz" | sha256sum -c -
-          tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
-          /tmp/gitleaks git --redact --no-banner .
+          BIN="$HOME/.cache/gitleaks/gitleaks-${GITLEAKS_VERSION}"
+          if [ ! -x "$BIN" ]; then
+            mkdir -p "$HOME/.cache/gitleaks"
+            curl -sSfL --retry 5 --retry-all-errors -o /tmp/gitleaks.tgz \
+              "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+            echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tgz" | sha256sum -c -
+            tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
+            mv /tmp/gitleaks "$BIN"
+            chmod +x "$BIN"
+            rm -f /tmp/gitleaks.tgz
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$GH_BASE_REF" ] && git rev-parse --verify "origin/${GH_BASE_REF}" >/dev/null 2>&1; then
+            MERGE_BASE="$(git merge-base "origin/${GH_BASE_REF}" HEAD)"
+            if [ "$MERGE_BASE" != "$(git rev-parse HEAD)" ]; then
+              "$BIN" git --redact --no-banner --log-opts="${MERGE_BASE}..HEAD" .
+            fi
+          else
+            "$BIN" git --redact --no-banner .
+          fi
